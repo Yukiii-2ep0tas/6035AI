@@ -17,35 +17,22 @@ color={0: (0,0,255), 1: (0,0,100), 2: (230,200,0), 3: (0,255,0), 4: (100,0,0), 5
 
 
 def detect_emotion(face_img):
-    """
-    输入：BGR 人脸图像 (H, W, 3)
-    输出：
-        emotion_id : int
-        probs      : np.ndarray, shape = (num_classes,)
-    """
 
-    # 1. 灰度化（与训练一致）
+    # Turn to gray image to match the model input and resize
     gray = cv2.cvtColor(face_img, cv2.COLOR_BGR2GRAY)
-
-    # 2. resize 到模型输入尺寸
     gray = cv2.resize(gray, target_size)
 
-    # 3. 归一化到 [-1, 1]
+    # normalize
     x = gray.astype("float32")
     x = x / 255.0
     x = (x - 0.5) * 2.0
-
-    # 4. 扩展维度 -> (1, H, W, 1)
     x = np.expand_dims(x, axis=0)
     x = np.expand_dims(x, axis=-1)
 
-    # 5. 模型推理
+    # prediction
     preds = emotion_model.predict(x, verbose=0)
-
-    # 6. 解析结果
-    probs = preds[0]                 # (num_classes,)
+    probs = preds[0]                 
     emotion_id = int(np.argmax(probs))
-
     return emotion_id, probs
 
 
@@ -74,9 +61,6 @@ def process_refine(image):
     (h, w) = image.shape[:2]
     output = image.copy()
 
-    # =========================
-    # 1. 人脸检测
-    # =========================
     blob = cv2.dnn.blobFromImage(
         image,
         scalefactor=1.0,
@@ -89,43 +73,31 @@ def process_refine(image):
     face_model.setInput(blob)
     detections = face_model.forward()
 
-    # =========================
-    # 2. 遍历所有检测到的人脸
-    # =========================
+   # iterate all faces
     for i in range(detections.shape[2]):
         face_conf = detections[0, 0, i, 2]
         if face_conf < 0.5:
             continue
 
-        # ---------- 人脸框还原到原图尺度 ----------
         box = detections[0, 0, i, 3:7] * np.array([w, h, w, h])
         (x1, y1, x2, y2) = box.astype(int)
 
-        # ---------- 边界保护 ----------
+        # protect the board, which ai tells that can improve accuracy
         x1, y1 = max(0, x1), max(0, y1)
         x2, y2 = min(w - 1, x2), min(h - 1, y2)
 
         face_roi = image[y1:y2, x1:x2]
         if face_roi.size == 0:
             continue
-
-        # =========================
-        # 3. 表情识别
-        # =========================
+            
         emotion_id, probs = detect_emotion(face_roi)
-
         emotion_name = emotion_labels[emotion_id]
         emotion_conf = probs[emotion_id]
 
-        # ---------- 低置信度处理 ----------
-        if emotion_conf < 0.5:
+        if emotion_conf < 0.5: ## uncertain case
             emotion_name = "uncertain"
-
-        # =========================
-        # 4. 绘制结果
-        # =========================
+            
         draw_color = color[emotion_id]
-
         cv2.rectangle(
             output,
             (x1, y1),
@@ -133,12 +105,10 @@ def process_refine(image):
             draw_color,
             4
         )
-
-        # 主标签（Top-1）
         label = f"{emotion_name} ({emotion_conf:.2f})"
         y_text = y1 - 10 if y1 > 20 else y1 + 20
 
-        cv2.putText(
+        cv2.putText( ## Draw a rectangle around the face and add emotion label
             output,
             label,
             (x1, y_text),
@@ -148,10 +118,7 @@ def process_refine(image):
             3
         )
 
-        # =========================
-        # 5. 显示 Top-3 情绪概率（可解释性）
-        # =========================
-        top3 = np.argsort(probs)[-3:][::-1]
+        top3 = np.argsort(probs)[-3:][::-1] # show other possiable predicts
         for idx, eid in enumerate(top3):
             prob_text = f"{emotion_labels[eid]}: {probs[eid]:.2f}"
             cv2.putText(
@@ -184,14 +151,12 @@ def real_time_feed(video):
 def annotate_video(input_video_path, output_video_path):
     cap = cv2.VideoCapture(input_video_path)
 
-    # 读取视频属性
     fps = cap.get(cv2.CAP_PROP_FPS)
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
-    # 视频编码器（mp4 通用）
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    writer = cv2.VideoWriter(
+    writer = cv2.VideoWriter( #define a video writer
         output_video_path,
         fourcc,
         fps,
@@ -206,7 +171,6 @@ def annotate_video(input_video_path, output_video_path):
         if not ret or frame is None:
             break
 
-        # 调用你已有的处理函数
         output = process_refine(frame)
 
         writer.write(output)
